@@ -55,11 +55,17 @@ jobs:
       run: |
         set -f
         # This step does 2 things:
-        # 1) delete existing versions or aliases that have the same names as
+        # 1) delete existing versions that have the same names as
         #    ALIASES, if they exist (--update-aliases cannot take over a name
         #    that is a version).
         # 2) deploy as AS_VERSION, with aliases
+        mkdocs build --site-dir "$RUNNER_TEMP/site-check"  # fail before touching gh-pages
+        existing_versions=$(mike list --json \
+          | python3 -c 'import json, sys; print("\n".join(v["version"] for v in json.load(sys.stdin)))')
         for alias in $ALIASES; do
-          mike delete "$alias" || true
+          if grep -Fxq -- "$alias" <<< "$existing_versions"; then
+            echo "Delete version '$alias' so it can become an alias of $AS_VERSION"
+            mike delete "$alias"
+          fi
         done
         mike deploy --update-aliases --push "$AS_VERSION" $ALIASES

@@ -309,19 +309,34 @@ jobs:
           echo "--------------------"
           cat "$MKDOCS_FULL_YML"
           echo "===================="
+      - name: Validate MkDocs build
+        # Build the site once before touching the gh-pages branch.
+        # mkdocs.yml has "strict: true", so any warning (e.g. a model page
+        # missing from the nav) fails here, leaving the published site intact.
+        working-directory: spdx-spec
+        run: |
+          mkdocs build --strict --config-file "$MKDOCS_FULL_YML" --site-dir "$RUNNER_TEMP/site-check"
       - name: Deploy and set aliases
         # mike is used here to manage multiple versions of MkDocs-powered documentation
         # This step does 2 things:
-        # 1) delete existing aliases (in VERSION_ALIASES), if exists
+        # 1) delete existing versions that have the same names as VERSION_ALIASES,
+        #    if any (--update-aliases cannot take over a name that is a version)
         # 2) deploy as VERSION, with aliases
         # If the existing aliases were redirected to other versions,
-        # it means this VERSION will "steal" the aliases from those versions.
+        # --update-aliases makes this VERSION "steal" the aliases from those versions.
+        # Deletions are committed locally only and pushed together with the deploy,
+        # so a failed deploy does not leave the published site without its aliases.
         working-directory: spdx-spec
         run: |
+          existing_versions=$(mike list --json --config-file "$MKDOCS_FULL_YML" --branch "$GH_PAGES_BRANCH" \
+            | python3 -c 'import json, sys; print("\n".join(v["version"] for v in json.load(sys.stdin)))')
           for alias in $VERSION_ALIASES; do
-            mike delete --config-file "$MKDOCS_FULL_YML" --branch $GH_PAGES_BRANCH --push --allow-empty "$alias" || true
+            if grep -Fxq -- "$alias" <<< "$existing_versions"; then
+              echo "Delete version '$alias' so it can become an alias of $VERSION"
+              mike delete --config-file "$MKDOCS_FULL_YML" --branch "$GH_PAGES_BRANCH" "$alias"
+            fi
           done
-          mike deploy --update-aliases --config-file "$MKDOCS_FULL_YML" --branch $GH_PAGES_BRANCH --push $VERSION $VERSION_ALIASES
+          mike deploy --update-aliases --config-file "$MKDOCS_FULL_YML" --branch "$GH_PAGES_BRANCH" --push "$VERSION" $VERSION_ALIASES
       - name: Set default version
         # Set default version to VERSION_DEFAULT;
         # if not set, the default version will remain the same.
